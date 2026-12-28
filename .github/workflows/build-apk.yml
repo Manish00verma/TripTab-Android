@@ -1,0 +1,84 @@
+name: Build TripTab APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Find and extract project zip
+        run: |
+          set -e
+          echo "Files in repo root:"
+          ls -la
+          ZIP=$(find . -maxdepth 2 -type f \( -iname '*TripTab*.zip' -o -iname '*Android*.zip' -o -iname '*triptab*.zip' -o -iname 'project.zip' \) | head -1)
+          if [ -z "$ZIP" ]; then
+            ZIP=$(find . -maxdepth 2 -type f -name '*.zip' | head -1)
+          fi
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: No zip file found. Upload TripTab-Android-Gradle.zip to the repo root."
+            exit 1
+          fi
+          echo "Using zip: $ZIP"
+          mkdir -p /tmp/project
+          unzip -q -o "$ZIP" -d /tmp/project
+          echo "Zip contents:"
+          find /tmp/project -maxdepth 3 -type d | head -40
+          # Locate Android project root (folder that contains settings.gradle or app/build.gradle)
+          ROOT=$(find /tmp/project -type f \( -name 'settings.gradle' -o -name 'settings.gradle.kts' \) | head -1 | xargs dirname)
+          if [ -z "$ROOT" ]; then
+            ROOT=$(find /tmp/project -type f -path '*/app/build.gradle' | head -1 | xargs dirname | xargs dirname)
+          fi
+          if [ -z "$ROOT" ]; then
+            echo "ERROR: Could not find Android project (settings.gradle) inside the zip."
+            find /tmp/project | head -50
+            exit 1
+          fi
+          echo "Project root: $ROOT"
+          # Copy project to workspace
+          rm -rf /tmp/android-src
+          mkdir -p /tmp/android-src
+          cp -a "$ROOT"/. /tmp/android-src/
+          # Move to GITHUB_WORKSPACE for build
+          # Keep workflow file; replace rest with extracted project
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.github' -exec rm -rf {} +
+          cp -a /tmp/android-src/. .
+          # Ensure .github/workflows still has this workflow
+          mkdir -p .github/workflows
+          ls -la
+          test -f settings.gradle || test -f settings.gradle.kts
+          test -f app/build.gradle || test -f app/build.gradle.kts
+          echo "Project ready to build."
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.5'
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: List APKs
+        run: find app/build/outputs -name '*.apk' -type f
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TripTab-APK
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
